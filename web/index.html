@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bar Stock + Order Call List</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body data-ui-skin="modern">
+  <main class="app">
+    <header class="header">
+      <div class="header-copy">
+        <h1>Bar Stock + Order Call List</h1>
+        <p class="subtext">Single-user inventory tool. Edit values directly in the table. Data saves in your browser on this computer.</p>
+        <div class="actions">
+          <label class="settings-field cutoff-setting" for="low-open-threshold-input">
+            <span class="settings-label">Low-Open Advisory Cutoff</span>
+            <input id="low-open-threshold-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" aria-label="Low-open advisory cutoff">
+            <span class="settings-hint">Show the advisory when opened equivalent falls below this amount and par is still covered.</span>
+          </label>
+          <details class="action-menu">
+            <summary>Add Distributor</summary>
+            <form id="add-distributor-form" class="action-menu-panel" autocomplete="off">
+              <label class="menu-field" for="add-distributor-input">Distributor</label>
+              <input id="add-distributor-input" list="distributor-options" type="text" placeholder="Uncorked">
+              <button type="submit">Save Distributor</button>
+            </form>
+          </details>
+          <details class="action-menu">
+            <summary>Remove Distributor</summary>
+            <form id="remove-distributor-form" class="action-menu-panel" autocomplete="off">
+              <label class="menu-field" for="remove-distributor-select">Distributor</label>
+              <select id="remove-distributor-select" aria-label="Remove distributor"></select>
+              <span class="settings-hint">Removing a distributor also removes its current inventory rows.</span>
+              <button type="submit" class="danger">Remove Distributor</button>
+            </form>
+          </details>
+          <button id="reset-btn" type="button" class="danger">Reset to Original Item List</button>
+        </div>
+        <datalist id="distributor-options"></datalist>
+        <div class="creator-credit" aria-label="Creator credit">CREATED BY PAUL KELSEY</div>
+      </div>
+      <div class="header-art" aria-hidden="true">
+        <svg class="pixel-martini" viewBox="0 0 32 32" role="img" aria-label="Pixel martini art">
+          <rect x="7" y="7" width="18" height="1" fill="#f2f7ff" />
+          <rect x="8" y="8" width="16" height="1" fill="#c6dff0" />
+
+          <rect x="9" y="9" width="1" height="1" fill="#f2f7ff" />
+          <rect x="22" y="9" width="1" height="1" fill="#f2f7ff" />
+          <rect x="10" y="10" width="1" height="1" fill="#f2f7ff" />
+          <rect x="21" y="10" width="1" height="1" fill="#f2f7ff" />
+          <rect x="11" y="11" width="1" height="1" fill="#f2f7ff" />
+          <rect x="20" y="11" width="1" height="1" fill="#f2f7ff" />
+          <rect x="12" y="12" width="1" height="1" fill="#f2f7ff" />
+          <rect x="19" y="12" width="1" height="1" fill="#f2f7ff" />
+          <rect x="13" y="13" width="1" height="1" fill="#f2f7ff" />
+          <rect x="18" y="13" width="1" height="1" fill="#f2f7ff" />
+          <rect x="14" y="14" width="1" height="1" fill="#f2f7ff" />
+          <rect x="17" y="14" width="1" height="1" fill="#f2f7ff" />
+
+          <rect x="10" y="9" width="12" height="1" fill="#49be78" />
+          <rect x="11" y="10" width="10" height="1" fill="#57d889" />
+          <rect x="12" y="11" width="8" height="1" fill="#49be78" />
+          <rect x="13" y="12" width="6" height="1" fill="#57d889" />
+          <rect x="14" y="13" width="4" height="1" fill="#49be78" />
+
+          <rect x="15" y="15" width="2" height="6" fill="#f2f7ff" />
+          <rect x="12" y="21" width="8" height="1" fill="#f2f7ff" />
+          <rect x="11" y="22" width="10" height="1" fill="#f2f7ff" />
+
+          <rect x="15" y="9" width="8" height="1" fill="#d4ad72" />
+          <rect x="20" y="10" width="2" height="2" fill="#93c45a" />
+          <rect x="21" y="11" width="1" height="1" fill="#bf3f42" />
+
+          <rect x="6" y="5" width="1" height="1" fill="#8fe9ff" />
+          <rect x="5" y="6" width="3" height="1" fill="#8fe9ff" />
+          <rect x="6" y="7" width="1" height="1" fill="#8fe9ff" />
+          <rect x="24" y="4" width="1" height="1" fill="#8fe9ff" />
+          <rect x="23" y="5" width="3" height="1" fill="#8fe9ff" />
+          <rect x="24" y="6" width="1" height="1" fill="#8fe9ff" />
+        </svg>
+        <label class="location-switcher" for="location-select">
+          <span>Location</span>
+          <select id="location-select" aria-label="Restaurant location"></select>
+        </label>
+      </div>
+    </header>
+
+    <nav class="top-nav">
+      <button id="tab-inventory" class="tab-btn is-active" type="button" data-view-target="inventory-view">Inventory</button>
+      <button id="tab-call-list" class="tab-btn" type="button" data-view-target="call-list-view">Who To Call</button>
+      <button id="tab-insights" class="tab-btn" type="button" data-view-target="insights-view">Insights</button>
+    </nav>
+
+    <section id="inventory-view" class="view is-active">
+      <section class="panel dashboard-panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Dashboard</h2>
+            <p class="panel-subtext">Fast overview of what needs attention. Inventory stays grouped by distributor below to preserve your workflow.</p>
+          </div>
+        </div>
+        <div id="dashboard-root" class="dashboard-root"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Add New Item</h2>
+        <form id="add-item-form" class="add-item-form">
+          <label>
+            Distributor
+            <input id="new-distributor" name="distributor" type="text" required placeholder="Glazers" list="distributor-options">
+          </label>
+          <label>
+            Item
+            <input id="new-item" name="item" type="text" required placeholder="Example Spirit 1L">
+          </label>
+          <label>
+            Price (Optional)
+            <input id="new-price" name="price" type="number" min="0" step="0.01" placeholder="0.00">
+          </label>
+          <button type="submit">Add Item</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Inventory (Grouped Strictly by Distributor)</h2>
+            <p class="panel-subtext">Edit stock, par, and price directly from the table.</p>
+          </div>
+        </div>
+        <div id="inventory-root" class="inventory-root"></div>
+      </section>
+    </section>
+
+    <section id="call-list-view" class="view">
+      <section id="call-list-panel" class="panel">
+        <h2>Who to Call / What to Order</h2>
+        <div id="call-list-summary" class="call-list-summary"></div>
+        <div id="call-list-root" class="call-list-root"></div>
+      </section>
+    </section>
+
+    <section id="insights-view" class="view">
+      <section class="panel">
+        <h2>Order History + Insights</h2>
+        <div id="insights-overview"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Order Value by Category</h2>
+        <div id="insights-totals-root"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Popular</h2>
+        <div id="insights-popular-root"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Unpopular</h2>
+        <div id="insights-unpopular-root"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Recent Weekly History</h2>
+        <div id="insights-history-root"></div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="reset-confirm-dialog" class="confirm-dialog" aria-labelledby="reset-confirm-title">
+    <form id="reset-confirm-form" class="confirm-dialog-card" autocomplete="off">
+      <h2 id="reset-confirm-title">Reset original item list?</h2>
+      <p>This resets inventory rows and clears your current edits. Type <strong>YES</strong> to confirm.</p>
+      <label class="confirm-dialog-field" for="reset-confirm-input">
+        Confirmation
+        <input id="reset-confirm-input" type="text" inputmode="latin" aria-describedby="reset-confirm-error" placeholder="YES">
+      </label>
+      <p id="reset-confirm-error" class="confirm-dialog-error" aria-live="polite"></p>
+      <div class="confirm-dialog-actions">
+        <button id="reset-confirm-cancel" type="button" class="secondary">Cancel</button>
+        <button id="reset-confirm-submit" type="submit" class="danger" disabled>Submit Reset</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="./script.js"></script>
+</body>
+</html>
