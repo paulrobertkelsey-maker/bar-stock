@@ -8,3 +8,11 @@ __pycache__/
 
 macos/build/
 dist/
+
+.env
+.env.*
+*.pem
+*.key
+backups/
+private/
+releases/

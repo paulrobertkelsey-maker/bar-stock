@@ -4,7 +4,7 @@ Local single-user inventory and reorder tool for your bar.
 
 ## Open The App
 
-1. Launch standalone app: `/Applications/Bar Stock App.app`.
+1. Launch the standalone app from the GitHub release or a local build.
 2. Or open `index.html` in this folder in your browser.
 3. Use top tabs:
    - `Inventory` for stock, par, and price edits.
@@ -40,11 +40,13 @@ When par is fulfilled but `opened_equiv` is below `0.6`, the `Who To Call` page 
 - Excluded items stay visible, but they are removed from current order totals and this week’s order log.
 - Use `Put back on order` before Monday `11:00 PM` to reverse the decision.
 
+Supplier Info panels in the public edition contain no contact details.
+
 ## Insights Page
 
 - `Insights` is a separate page from the main stock/order workflow.
 - It shows:
-  - totals ordered by product across all logged weeks
+  - totals ordered by product across the past three calendar months
   - recent weekly order history
   - simple `Popular` and `Unpopular` rankings based on logged order quantity and frequency
 
@@ -69,7 +71,7 @@ The app keeps using browser-side storage on this computer:
 - Pixel icon source generator: `../macos/generate_icon.swift`
 - Built icon: `../macos/AppIcon.icns`
 
-Run `../macos/build.sh` any time after web changes to rebuild the desktop app.
+Run `../macos/build.sh` after web changes to rebuild the desktop app in `../macos/build/`.
 
 ## Bulk Update Workflow
 

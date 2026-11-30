@@ -4,11 +4,17 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function loadTestApi() {
+function loadTestApi(stored = {}) {
   const source = fs.readFileSync(path.join(__dirname, "script.js"), "utf8");
-  const context = vm.createContext({ console });
+  class FixedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : ["2026-05-18T12:00:00-05:00"])); }
+    static now() { return new FixedDate().getTime(); }
+  }
+  const entries = new Map(Object.entries(stored));
+  const localStorage = { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, String(value)), removeItem: key => entries.delete(key) };
+  const context = vm.createContext({ console, Date: FixedDate, localStorage });
   vm.runInContext(source, context);
-  return context.BarStockAppTestApi;
+  return { ...context.BarStockAppTestApi, buildDistributorHeadingMarkup: context.buildDistributorHeadingMarkup };
 }
 
 test("Republic inventory rows migrate to Glazers without changing price or type", () => {
@@ -400,4 +406,96 @@ test("HTML escaping neutralizes user supplied inventory text", () => {
     api.escapeHtml("<img src=x onerror=alert('x')> & \"test\""),
     "&lt;img src=x onerror=alert(&#39;x&#39;)&gt; &amp; &quot;test&quot;"
   );
+});
+
+test("a missing advisory cutoff uses 0.6, while an explicit zero stays zero", () => {
+  assert.equal(loadTestApi().getState().lowOpenNoteThreshold, 0.6);
+  assert.equal(loadTestApi({"bar-stock-low-open-threshold-v1": "0"}).getState().lowOpenNoteThreshold, 0);
+});
+
+test("negative saved stock and prices cannot create inflated orders or negative totals", () => {
+  const api = loadTestApi({"bar-stock-app-v1": JSON.stringify([{id:"negative",item:"Wine",distributor:"Uncorked",openedCount:-2,openedEquiv:-1,inStorage:-3,par:2,price:-9}])});
+  const row = api.getState().inventory[0];
+  assert.equal(row.openedCount, 0);
+  assert.equal(row.inStorage, 0);
+  assert.equal(row.price, 0);
+  assert.equal(api.computeNeedToOrder(row), 2);
+});
+
+test("removing a duplicate item only removes its selected ID and current weekly decisions", () => {
+  const api = loadTestApi();
+  api.setState({inventory:[{id:"wrong",item:"Barker espresso",distributor:"Glazers",price:16.50},{id:"right",item:"Barker espresso",distributor:"Uncorked",price:22.99}],weeklyState:{excludedItemIds:["wrong"],includedAdvisoryItemIds:["wrong"],orderQuantityOverrides:{wrong:2}},weeklyLogs:[{weekKey:"2026-05-11",orderedItems:[{item:"Barker espresso",distributor:"Glazers",orderedQuantity:1,unitPrice:16.50}]}]});
+  assert.equal(api.removeInventoryItem("wrong", "hammond"), false);
+  assert.equal(api.getState().inventory.length, 2);
+  assert.equal(api.removeInventoryItem("wrong", "baton-rouge"), true);
+  const state = api.getState();
+  assert.equal(state.inventory.length, 1);
+  assert.equal(state.inventory[0].id, "right");
+  assert.equal(state.inventory[0].price, 22.99);
+  assert.equal(state.weeklyState.excludedItemIds.length, 0);
+  assert.equal(Object.keys(state.weeklyState.orderQuantityOverrides).length, 0);
+  assert.equal(state.weeklyLogs[0].orderedItems.length, 1);
+});
+
+test("price-only CSV imports preserve stock, par, category and empty distributors", () => {
+  const api = loadTestApi();
+  api.setState({inventory:[{id:"wine",item:"Wine",distributor:"Uncorked",openedCount:1,openedEquiv:0.5,inStorage:3,par:5,price:9,category:"Wine"}],distributorCatalog:["Uncorked","Empty"]});
+  api.importCsvText("distributor,item,price\nUncorked,Wine,12");
+  const state = api.getState();
+  assert.equal(state.inventory[0].price, 12);
+  assert.equal(state.inventory[0].par, 5);
+  assert.equal(state.inventory[0].inStorage, 3);
+  assert.equal(state.inventory[0].category, "Wine");
+  assert.ok(state.distributorCatalog.includes("Empty"));
+});
+
+test("repeated new rows in a CSV update the same product instead of duplicating it", () => {
+  const api = loadTestApi();
+  api.setState({inventory:[]});
+  api.importCsvText("distributor,item,price\nUncorked,Wine,9\nUncorked,Wine,12");
+  assert.equal(api.getState().inventory.length, 1);
+  assert.equal(api.getState().inventory[0].price, 12);
+});
+
+test("history older than three calendar months expires even while the app remains open", () => {
+  const api = loadTestApi();
+  api.setState({weeklyLogs:[{weekKey:"2026-02-16",orderedItems:[]},{weekKey:"2026-02-23",orderedItems:[]}],weeklyState:{activeCycleWeekKey:"2026-05-18",lastProcessedWeekKey:"2026-05-11"}});
+  api.syncWeeklyCycle(new Date("2026-05-18T12:00:00-05:00"));
+  assert.deepEqual(JSON.parse(JSON.stringify(api.getState().weeklyLogs)).map(l=>l.weekKey), ["2026-02-23"]);
+});
+
+test("public supplier cards omit contact data from both locations", () => {
+  const storedContacts = JSON.stringify({glazers:{name:"Example Representative",phone:"202-555-0100",username:"example-user",password:"example-password",website:"https://example.invalid"}});
+  const api = loadTestApi({
+    "bar-stock-distributor-contacts-v1": storedContacts,
+    "bar-stock-distributor-contacts-v1-hammond": storedContacts
+  });
+  for (const location of ["baton-rouge", "hammond"]) {
+    api.setActiveLocation(location);
+    const heading = api.buildDistributorHeadingMarkup("Glazers");
+    assert.match(heading, /No contact information is included in this edition/);
+    assert.doesNotMatch(heading, /Example Representative|555-0100|example-user|example-password|example\.invalid|tel:/);
+  }
+});
+
+test("unrecognized saved prices stay TBD rather than becoming free", () => {
+  const api = loadTestApi();
+  api.setState({inventory:[{id:"unknown",item:"Unknown price",distributor:"Glazers",price:"TBD",par:2}]});
+  assert.equal(api.getState().inventory[0].price, null);
+});
+
+test("reopening months later discards expired history without inventing recent orders", () => {
+  const api = loadTestApi();
+  api.setState({inventory:[{id:"one",item:"Test",distributor:"Glazers",par:2,price:10}],weeklyLogs:[],weeklyState:{activeCycleWeekKey:"2026-06-01",lastProcessedWeekKey:"2026-05-25",excludedItemIds:[],includedAdvisoryItemIds:[],orderQuantityOverrides:{}}});
+  api.syncWeeklyCycle(new Date("2026-10-05T12:00:00-05:00"));
+  assert.equal(api.getState().weeklyLogs.length,0);
+  assert.equal(api.getState().weeklyState.lastProcessedWeekKey,"2026-09-28");
+});
+
+test("a missed checkpoint is labeled with its saved cycle rather than a later week", () => {
+  const api = loadTestApi();
+  api.setState({inventory:[{id:"one",item:"Test",distributor:"Glazers",par:2,price:10}],weeklyLogs:[],weeklyState:{activeCycleWeekKey:"2026-09-14",lastProcessedWeekKey:"2026-09-07",excludedItemIds:[],includedAdvisoryItemIds:[],orderQuantityOverrides:{}}});
+  api.syncWeeklyCycle(new Date("2026-10-05T12:00:00-05:00"));
+  assert.equal(api.getState().weeklyLogs[0].weekKey,"2026-09-14");
+  assert.equal(api.getState().weeklyLogs[0].orderedItems[0].orderedQuantity,2);
 });

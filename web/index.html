@@ -11,12 +11,10 @@
     <header class="header">
       <div class="header-copy">
         <h1>Bar Stock + Order Call List</h1>
-        <p class="subtext">Single-user inventory tool. Edit values directly in the table. Data saves in your browser on this computer.</p>
         <div class="actions">
           <label class="settings-field cutoff-setting" for="low-open-threshold-input">
             <span class="settings-label">Low-Open Advisory Cutoff</span>
             <input id="low-open-threshold-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" aria-label="Low-open advisory cutoff">
-            <span class="settings-hint">Show the advisory when opened equivalent falls below this amount and par is still covered.</span>
           </label>
           <details class="action-menu">
             <summary>Add Distributor</summary>
@@ -31,7 +29,6 @@
             <form id="remove-distributor-form" class="action-menu-panel" autocomplete="off">
               <label class="menu-field" for="remove-distributor-select">Distributor</label>
               <select id="remove-distributor-select" aria-label="Remove distributor"></select>
-              <span class="settings-hint">Removing a distributor also removes its current inventory rows.</span>
               <button type="submit" class="danger">Remove Distributor</button>
             </form>
           </details>
@@ -40,8 +37,8 @@
         <datalist id="distributor-options"></datalist>
         <div class="creator-credit" aria-label="Creator credit">CREATED BY PAUL KELSEY</div>
       </div>
-      <div class="header-art" aria-hidden="true">
-        <svg class="pixel-martini" viewBox="0 0 32 32" role="img" aria-label="Pixel martini art">
+      <div class="header-art">
+        <svg class="pixel-martini" viewBox="0 0 32 32" aria-hidden="true">
           <rect x="7" y="7" width="18" height="1" fill="#f2f7ff" />
           <rect x="8" y="8" width="16" height="1" fill="#c6dff0" />
 
@@ -90,14 +87,30 @@
       <button id="tab-inventory" class="tab-btn is-active" type="button" data-view-target="inventory-view">Inventory</button>
       <button id="tab-call-list" class="tab-btn" type="button" data-view-target="call-list-view">Who To Call</button>
       <button id="tab-insights" class="tab-btn" type="button" data-view-target="insights-view">Insights</button>
+      <button id="tab-read-me" class="tab-btn" type="button" data-view-target="read-me-view">Read Me</button>
     </nav>
+
+    <p id="storage-warning" class="storage-warning" role="alert" hidden></p>
+    <p id="app-notice" class="app-notice" role="status" aria-live="polite" hidden></p>
+    <section id="read-me-view" class="view">
+      <section class="panel">
+      <h2>Welcome to Bar Stock</h2>
+      <p>This app helps you count stock and plan orders. Start with the correct <strong>Location</strong>, count what is actually on hand, then open <strong>Who To Call</strong>.</p>
+      <div class="guide-grid">
+        <article><h3>1. Count your inventory</h3><p><strong>Opened Count</strong> is the number of opened containers. <strong>Opened Equiv</strong> is their combined contents in full-container units: two half-full bottles = 1. <strong>In Storage</strong> is unopened stock.</p><p><strong>Par</strong> is the target amount to keep. <strong>Price</strong> is the price for one ordering unit. Keep case, keg and bottle units consistent; confirm unknown prices with the supplier.</p></article>
+        <article><h3>2. Review Who To Call</h3><p>The app counts the larger of Opened Count or Opened Equiv, adds In Storage, and rounds any shortage up to a whole ordering unit. Example: 1 opened bottle + 2 in storage against par 5 suggests ordering 2.</p><p>Use the +/− controls to adjust this week's quantity. <strong>Decide not to order</strong> excludes a row for this week; <strong>Put back on order</strong> restores it. Low-open notes are reminders and only become orders when you choose <strong>Decided to order</strong>, initially adding one unit. Adjust it with +/− if needed. The <strong>Low-Open Advisory Cutoff</strong> controls when these notes appear while par is covered.</p></article>
+        <article><h3>3. Place the order yourself</h3><p>Use the list to place orders through your distributors' usual channels. The app helps you plan quantities and estimate totals.</p><p>Totals with TBD prices are incomplete estimates. Count new deliveries before your next order.</p></article>
+        <article><h3>4. Your work saves automatically</h3><p>Changes save on this computer. You can close and reopen the app. Use the same device to continue where you left off.</p><p><strong>Insights</strong> shows weekly ordering trends for reference. Weekly decisions clear after Monday's 11:00 PM checkpoint. History older than three calendar months is automatically discarded.</p></article>
+        <article><h3>5. Change the list carefully</h3><p>Use the Inventory table to edit stock, par and price. Add products with <strong>Add New Item</strong>; use <strong>Add Distributor</strong> to add a supplier. <strong>Remove</strong> deletes the selected item after confirmation. Removing a distributor also removes its inventory rows.</p><p><strong>Reset to Original Item List</strong> clears current counts, pars, and price edits.</p></article>
+      </div>
+      </section>
+    </section>
 
     <section id="inventory-view" class="view is-active">
       <section class="panel dashboard-panel">
         <div class="panel-heading">
           <div>
             <h2>Dashboard</h2>
-            <p class="panel-subtext">Fast overview of what needs attention. Inventory stays grouped by distributor below to preserve your workflow.</p>
           </div>
         </div>
         <div id="dashboard-root" class="dashboard-root"></div>
@@ -126,7 +139,6 @@
         <div class="panel-heading">
           <div>
             <h2>Inventory (Grouped Strictly by Distributor)</h2>
-            <p class="panel-subtext">Edit stock, par, and price directly from the table.</p>
           </div>
         </div>
         <div id="inventory-root" class="inventory-root"></div>
@@ -185,6 +197,16 @@
     </form>
   </dialog>
 
-  <script src="./script.js"></script>
+  <dialog id="action-confirm-dialog" class="confirm-dialog" aria-labelledby="action-confirm-title" aria-describedby="action-confirm-message">
+    <form id="action-confirm-form" class="confirm-dialog-card">
+      <h2 id="action-confirm-title">Confirm removal?</h2>
+      <p id="action-confirm-message"></p>
+      <div class="confirm-dialog-actions">
+        <button id="action-confirm-cancel" type="button" class="secondary" autofocus>Cancel</button>
+        <button id="action-confirm-submit" type="submit" class="danger">Confirm removal</button>
+      </div>
+    </form>
+  </dialog>
+  <script id="app-script" src="./script.js"></script>
 </body>
 </html>

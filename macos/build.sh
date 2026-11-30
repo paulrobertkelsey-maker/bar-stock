@@ -16,14 +16,16 @@ ICON_PATH="$ROOT_DIR/AppIcon.icns"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/web"
 
-swiftc "$ROOT_DIR/main.swift" \
-  -framework Cocoa \
-  -framework WebKit \
-  -o "$MACOS_DIR/$EXEC_NAME"
+for ARCH in arm64 x86_64; do
+  swiftc "$ROOT_DIR/main.swift" \
+    -target "$ARCH-apple-macosx12.0" \
+    -framework Cocoa -framework WebKit \
+    -o "$BUILD_DIR/$EXEC_NAME-$ARCH"
+done
+lipo -create "$BUILD_DIR/$EXEC_NAME-arm64" "$BUILD_DIR/$EXEC_NAME-x86_64" -output "$MACOS_DIR/$EXEC_NAME"
 
-cp "$WEB_DIR/index.html" "$RESOURCES_DIR/web/index.html"
-cp "$WEB_DIR/script.js" "$RESOURCES_DIR/web/script.js"
-cp "$WEB_DIR/styles.css" "$RESOURCES_DIR/web/styles.css"
+cp "$WEB_DIR/index.html" "$WEB_DIR/script.js" "$WEB_DIR/styles.css" "$RESOURCES_DIR/web/"
+
 if [ -f "$ICON_PATH" ]; then
   cp "$ICON_PATH" "$RESOURCES_DIR/AppIcon.icns"
 fi
@@ -46,9 +48,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0</string>
+  <string>2.0</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>2</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
@@ -58,17 +60,6 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 PLIST
 
 chmod +x "$MACOS_DIR/$EXEC_NAME"
+codesign --force --deep --sign - "$APP_DIR"
 
-DEST_DESKTOP="$HOME/Desktop/$APP_NAME.app"
-DEST_APPS="/Applications/$APP_NAME.app"
-
-rm -rf "$DEST_DESKTOP"
-cp -R "$APP_DIR" "$DEST_DESKTOP"
-
-if [ -d "/Applications" ]; then
-  rm -rf "$DEST_APPS"
-  cp -R "$APP_DIR" "$DEST_APPS"
-fi
-
-echo "Built app: $DEST_DESKTOP"
-echo "Installed app: $DEST_APPS"
+echo "Built app: $APP_DIR"

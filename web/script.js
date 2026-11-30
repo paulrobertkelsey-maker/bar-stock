@@ -154,21 +154,19 @@ function normalizedItemName(item) {
   return String(item || "").trim().toLowerCase();
 }
 
+const numberFormatters = new Map();
+const currencyFormatter = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 function formatNumber(value, maxFractionDigits = 2) {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: maxFractionDigits
-  }).format(value);
+  if (!numberFormatters.has(maxFractionDigits)) numberFormatters.set(maxFractionDigits,
+    new Intl.NumberFormat("en-US", {minimumFractionDigits: 0, maximumFractionDigits: maxFractionDigits}));
+  return numberFormatters.get(maxFractionDigits).format(value);
 }
 
 function formatCurrency(value) {
   if (!isFiniteNumber(value)) {
     return "TBD";
   }
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD"
-  }).format(value);
+  return currencyFormatter.format(value);
 }
 
 function computeCountedOpenedForPar(row) {
@@ -215,7 +213,7 @@ function buildParFulfilledLowOpenNote(row) {
     return null;
   }
 
-  return `Par is technically fulfilled, but opened storage is low (${formatNumber(openedEquiv)} left, about ${formatLowLevelText(openedEquiv)}).`;
+  return `Par is technically fulfilled, but opened storage is low (${formatNumber(openedEquiv)} left, ${formatLowLevelText(openedEquiv)}).`;
 }
 
 function computeNeedToOrder(row) {
@@ -247,25 +245,34 @@ const WEEKLY_STATE_STORAGE_KEY = "bar-stock-app-weekly-state-v1";
 const ORDER_LOG_STORAGE_KEY = "bar-stock-app-order-log-v1";
 const WEEKLY_SYNC_INTERVAL_MS = 60 * 1000;
 
-const storage = (() => {
-  if (
-    typeof localStorage !== "undefined"
-    && typeof localStorage.getItem === "function"
-    && typeof localStorage.setItem === "function"
-  ) {
-    return localStorage;
+let persistenceUnavailable = false;
+function showStorageWarning() {
+  persistenceUnavailable = true;
+  if (typeof document === "undefined") return;
+  const warning = document.getElementById("storage-warning");
+  if (warning) {
+    warning.hidden = false;
+    warning.textContent = "Changes aren't being saved on this computer. Keep this window open until you have recorded your changes.";
   }
-
+}
+const storage = (() => {
   const memoryStore = new Map();
+  let persistentStore = null;
+  try { if (typeof localStorage !== "undefined") persistentStore = localStorage; } catch { showStorageWarning(); }
   return {
     getItem(key) {
-      return memoryStore.has(key) ? memoryStore.get(key) : null;
+      if (memoryStore.has(key)) return memoryStore.get(key);
+      try { if (persistentStore) return persistentStore.getItem(key); } catch { showStorageWarning(); }
+      return memoryStore.get(key) ?? null;
     },
     setItem(key, value) {
       memoryStore.set(key, String(value));
+      try { if (persistentStore) { persistentStore.setItem(key, String(value)); return; } } catch { showStorageWarning(); }
+      if (typeof document !== "undefined") showStorageWarning();
     },
     removeItem(key) {
-      memoryStore.delete(key);
+      memoryStore.set(key, null);
+      try { persistentStore?.removeItem(key); } catch { showStorageWarning(); }
     }
   };
 })();
@@ -295,6 +302,9 @@ function getLocationStorageKey(kind, locationId = activeLocationId) {
 }
 
 function normalizeLowOpenNoteThreshold(value) {
+  if (value === null || value === undefined || value === "") {
+    return DEFAULT_LOW_OPEN_NOTE_THRESHOLD;
+  }
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
     return DEFAULT_LOW_OPEN_NOTE_THRESHOLD;
@@ -384,16 +394,33 @@ function cloneData(value) {
 }
 
 function showAlert(message) {
-  if (typeof window !== "undefined" && typeof window.alert === "function") {
-    window.alert(message);
-  }
+  if (typeof document === "undefined") return;
+  const notice = document.getElementById("app-notice");
+  if (notice) { notice.textContent = message; notice.hidden = false; }
 }
 
-function confirmAction(message) {
-  if (typeof window !== "undefined" && typeof window.confirm === "function") {
-    return window.confirm(message);
-  }
-  return true;
+let pendingConfirmation = null;
+
+function finishConfirmation(confirmed = false) {
+  const resolve = pendingConfirmation;
+  pendingConfirmation = null;
+  document.getElementById("action-confirm-dialog")?.close();
+  if (resolve) resolve(confirmed);
+}
+
+function confirmAction(message, title = "Confirm removal?", label = "Confirm removal") {
+  if (typeof document === "undefined") return Promise.resolve(false);
+  const dialog = document.getElementById("action-confirm-dialog");
+  if (!dialog) return Promise.resolve(false);
+  finishConfirmation(false);
+  document.getElementById("action-confirm-title").textContent = title;
+  document.getElementById("action-confirm-message").textContent = message;
+  document.getElementById("action-confirm-submit").textContent = label;
+  return new Promise((resolve) => {
+    pendingConfirmation = resolve;
+    dialog.showModal();
+    document.getElementById("action-confirm-cancel").focus();
+  });
 }
 
 function isResetConfirmationAccepted(value) {
@@ -422,14 +449,14 @@ function restoreScrollPosition(position) {
 
 function normalizeInventoryRow(row, idx, locationId = activeLocationId) {
   const normalizedRow = {
-    id: row.id || `loaded-${idx + 1}`,
+    id: String(row.id || `loaded-${idx + 1}`),
     item: String(row.item || ""),
     distributor: normalizeDistributorName(row.distributor, locationId) || "Unassigned",
-    openedCount: toNumber(row.openedCount),
-    openedEquiv: toNumber(row.openedEquiv),
-    inStorage: toNumber(row.inStorage),
-    par: toNumber(row.par),
-    price: row.price === null || row.price === "" ? null : toNumber(row.price, null),
+    openedCount: Math.max(0, toNumber(row.openedCount)),
+    openedEquiv: Math.max(0, toNumber(row.openedEquiv)),
+    inStorage: Math.max(0, toNumber(row.inStorage)),
+    par: Math.max(0, toNumber(row.par)),
+    price: row.price === null || row.price === "" || row.price === undefined || !Number.isFinite(Number(row.price)) ? null : Math.max(0, Number(row.price)),
     category: PRODUCT_CATEGORIES.includes(row.category) ? row.category : null
   };
 
@@ -612,9 +639,13 @@ function getLoggedLineTotal(entry) {
   return null;
 }
 
-function getThreeMonthCutoffKey() {
-  const cutoff = new Date();
+function getThreeMonthCutoffKey(now = new Date()) {
+  const cutoff = new Date(now);
+  const day = cutoff.getDate();
+  cutoff.setDate(1);
   cutoff.setMonth(cutoff.getMonth() - 3);
+  const lastDay = new Date(cutoff.getFullYear(), cutoff.getMonth() + 1, 0).getDate();
+  cutoff.setDate(Math.min(day, lastDay));
   const y = cutoff.getFullYear();
   const m = String(cutoff.getMonth() + 1).padStart(2, "0");
   const d = String(cutoff.getDate()).padStart(2, "0");
@@ -659,6 +690,17 @@ function saveWeeklyLogs() {
   storage.setItem(getLocationStorageKey("weeklyLogs"), JSON.stringify(weeklyLogs));
 }
 
+function buildDistributorHeadingMarkup(distributor) {
+  const label = escapeHtml(distributor);
+  return `<div class="distributor-heading">
+    <h3>${label}</h3>
+    <details class="supplier-info">
+      <summary aria-label="${label} contact info">Info</summary>
+      <div class="supplier-info-body"><p>No contact information is included in this edition.</p></div>
+    </details>
+  </div>`;
+}
+
 let activeLocationId = loadActiveLocationId();
 let inventory = loadInventory();
 let weeklyState = loadWeeklyState();
@@ -690,12 +732,14 @@ function setActiveLocation(locationId) {
   if (nextLocationId === activeLocationId) {
     return false;
   }
+  if (typeof document !== "undefined") finishConfirmation(false);
 
   syncWeeklyCycle(new Date());
   saveLocationState();
   activeLocationId = nextLocationId;
   saveActiveLocationId();
   reloadActiveLocationState();
+  syncWeeklyCycle(new Date());
   applyModernUiSkin();
   setActiveView(activeViewId);
   renderAll();
@@ -730,9 +774,8 @@ function handleTabClick(event) {
 
   const syncResult = syncWeeklyCycle(new Date());
   setActiveView(viewId);
-  if (syncResult.didMutate) {
-    renderAll();
-  }
+  if (syncResult.didMutate) renderAll();
+  else renderVisibleView();
 }
 
 function saveInventory() {
@@ -928,6 +971,12 @@ function syncWeeklyCycle(now = new Date()) {
   const mostRecentCompletedWeekKey = getMostRecentCompletedWeekKey(now);
   let didMutate = false;
   let didProcess = false;
+  const retainedLogs = weeklyLogs.filter((log) => log.weekKey >= getThreeMonthCutoffKey(now));
+  if (retainedLogs.length !== weeklyLogs.length) {
+    weeklyLogs = retainedLogs;
+    saveWeeklyLogs();
+    didMutate = true;
+  }
 
   const normalizedExcludedItemIds = normalizeExcludedItemIds(weeklyState.excludedItemIds);
   const normalizedIncludedAdvisoryItemIds = normalizeIncludedAdvisoryItemIds(weeklyState.includedAdvisoryItemIds);
@@ -966,7 +1015,10 @@ function syncWeeklyCycle(now = new Date()) {
     };
   }
 
-  if (weeklyState.lastProcessedWeekKey !== mostRecentCompletedWeekKey) {
+  if (weeklyState.lastProcessedWeekKey < mostRecentCompletedWeekKey) {
+    // The saved decisions belong to their original cycle. Do not fabricate
+    // intervening orders when this location has not been opened for weeks.
+    const checkpointWeekKey = weeklyState.activeCycleWeekKey || mostRecentCompletedWeekKey;
     const excludedSet = new Set(weeklyState.excludedItemIds);
     const includedAdvisorySet = new Set(weeklyState.includedAdvisoryItemIds);
     const orderedItems = inventory.flatMap((row) => {
@@ -982,9 +1034,11 @@ function syncWeeklyCycle(now = new Date()) {
       return [];
     });
 
-    if (!weeklyLogs.some((log) => log.weekKey === mostRecentCompletedWeekKey)) {
+    if (checkpointWeekKey >= getThreeMonthCutoffKey(now)
+      && checkpointWeekKey <= mostRecentCompletedWeekKey
+      && !weeklyLogs.some((log) => log.weekKey === checkpointWeekKey)) {
       weeklyLogs.push({
-        weekKey: mostRecentCompletedWeekKey,
+        weekKey: checkpointWeekKey,
         processedAt: now.toISOString(),
         orderedItems
       });
@@ -1073,18 +1127,18 @@ function importCsvText(text) {
     const existingIdx = indexByKey.get(key);
 
     if (Number.isInteger(existingIdx)) {
-      inventory[existingIdx].openedCount = openedCount;
-      inventory[existingIdx].openedEquiv = openedEquiv;
-      inventory[existingIdx].inStorage = inStorage;
-      inventory[existingIdx].par = par;
+      if (idxOpenedCount >= 0) inventory[existingIdx].openedCount = Math.max(0, openedCount);
+      if (idxOpenedEquiv >= 0) inventory[existingIdx].openedEquiv = Math.max(0, openedEquiv);
+      if (idxStorage >= 0) inventory[existingIdx].inStorage = Math.max(0, inStorage);
+      if (idxPar >= 0) inventory[existingIdx].par = Math.max(0, par);
       if (idxPrice >= 0) {
-        inventory[existingIdx].price = price;
+        inventory[existingIdx].price = price === null ? null : Math.max(0, price);
       }
       updated += 1;
       continue;
     }
 
-    inventory.push({
+    inventory.push(normalizeInventoryRow({
       id: `imported-${Date.now()}-${i}`,
       distributor,
       item,
@@ -1093,14 +1147,15 @@ function importCsvText(text) {
       inStorage,
       par,
       price
-    });
+    }, inventory.length));
+    indexByKey.set(key, inventory.length - 1);
     added += 1;
   }
 
   weeklyState.excludedItemIds = normalizeExcludedItemIds(weeklyState.excludedItemIds);
   weeklyState.includedAdvisoryItemIds = normalizeIncludedAdvisoryItemIds(weeklyState.includedAdvisoryItemIds);
   weeklyState.orderQuantityOverrides = normalizeOrderQuantityOverrides(weeklyState.orderQuantityOverrides);
-  distributorCatalog = buildDistributorCatalog([], inventory);
+  distributorCatalog = buildDistributorCatalog(distributorCatalog, inventory);
   saveInventory();
   saveWeeklyState();
   saveDistributorCatalog();
@@ -1517,7 +1572,9 @@ function buildInventoryControlMarkup(idx, field, value) {
       min="${config.min}"
       data-idx="${idx}"
       data-field="${field}"
-      value="${formatInputValue(value)}"
+      inputmode="decimal"
+      aria-label="${escapeHtml(inventory[idx]?.item || "Item")} ${field.replace(/([A-Z])/g, " $1").toLowerCase()}"
+      value="${escapeHtml(formatInputValue(value))}"
       ${field === "price" ? 'placeholder="TBD"' : ""}
     >
   `;
@@ -1556,22 +1613,8 @@ function buildInventoryControlMarkup(idx, field, value) {
 }
 
 function buildDashboardModel() {
-  const rowsWithNeed = inventory
-    .map((row) => ({
-      row,
-      need: computeNeedToOrder(row)
-    }))
-    .filter((entry) => entry.need > 0)
-    .sort((a, b) => {
-      if (b.need !== a.need) {
-        return b.need - a.need;
-      }
-      return a.row.item.localeCompare(b.row.item);
-    });
-
+  const lowStockCount = inventory.filter((row) => computeNeedToOrder(row) > 0).length;
   const callListModel = buildCallListModel();
-  const latestLog = [...weeklyLogs]
-    .sort((a, b) => b.weekKey.localeCompare(a.weekKey))[0] || null;
 
   let onHandInventoryValue = 0;
   let knownValueItems = 0;
@@ -1595,9 +1638,9 @@ function buildDashboardModel() {
     stats: [
       {
         label: "Items low on stock",
-        value: formatNumber(rowsWithNeed.length),
-        meta: rowsWithNeed.length > 0 ? "Needs reorder attention" : "Everything looks covered",
-        tone: rowsWithNeed.length > 0 ? "alert" : "calm"
+        value: formatNumber(lowStockCount),
+        meta: lowStockCount > 0 ? "Needs reorder attention" : "Everything looks covered",
+        tone: lowStockCount > 0 ? "alert" : "calm"
       },
       {
         label: "Distributors to call",
@@ -1623,22 +1666,7 @@ function buildDashboardModel() {
           : `${knownValueItems} stocked item(s) priced`,
         tone: "neutral"
       }
-    ],
-    attentionRows: rowsWithNeed.slice(0, 4).map((entry) => ({
-      item: entry.row.item,
-      distributor: entry.row.distributor,
-      need: entry.need
-    })),
-    latestLog: latestLog
-      ? {
-          weekKey: latestLog.weekKey,
-          orderedItemsCount: latestLog.orderedItems.length,
-          totalOrderedQuantity: latestLog.orderedItems.reduce(
-            (sum, orderedItem) => sum + toNumber(orderedItem.orderedQuantity, 0),
-            0
-          )
-        }
-      : null
+    ]
   };
 }
 
@@ -1663,43 +1691,6 @@ function renderDashboard() {
           <p class="dashboard-stat-meta">${card.meta}</p>
         </article>
       `).join("")}
-    </div>
-    <div class="dashboard-detail-grid">
-      <article class="dashboard-detail-card">
-        <div class="dashboard-card-heading">
-          <h3>Need Attention</h3>
-          <span class="dashboard-chip">${model.attentionRows.length > 0 ? "Live" : "Clear"}</span>
-        </div>
-        ${model.attentionRows.length > 0
-          ? `
-            <ul class="dashboard-list">
-              ${model.attentionRows.map((entry) => `
-                <li>
-                  <div>
-                    <strong>${escapeHtml(entry.item)}</strong>
-                    <span>${escapeHtml(entry.distributor)}</span>
-                  </div>
-                  <em>Need ${formatNumber(entry.need)}</em>
-                </li>
-              `).join("")}
-            </ul>
-          `
-          : '<p class="dashboard-empty-state">No items currently need to be reordered.</p>'}
-      </article>
-      <article class="dashboard-detail-card">
-        <div class="dashboard-card-heading">
-          <h3>Latest Order Checkpoint</h3>
-          <span class="dashboard-chip dashboard-chip-soft">Weekly</span>
-        </div>
-        ${model.latestLog
-          ? `
-            <div class="dashboard-checkpoint">
-              <strong>Week of ${model.latestLog.weekKey}</strong>
-              <p>${formatNumber(model.latestLog.orderedItemsCount)} item row(s) logged | ${formatNumber(model.latestLog.totalOrderedQuantity)} total unit(s)</p>
-            </div>
-          `
-          : '<p class="dashboard-empty-state">No weekly checkpoint has been logged yet.</p>'}
-      </article>
     </div>
   `;
 }
@@ -1847,14 +1838,8 @@ function renderCallList() {
   root.innerHTML = "";
 
   const model = buildCallListModel();
-  if (model.cards.length === 0) {
-    summary.textContent = "";
-    panel.classList.add("is-hidden");
-    return;
-  }
-
   panel.classList.remove("is-hidden");
-  summary.textContent = model.summaryText;
+  summary.textContent = model.cards.length ? model.summaryText : "No orders or low-open advisories right now.";
 
   if (model.categoryBreakdown.length > 0 && model.distributorsToCall > 0) {
     const breakdownSection = document.createElement("section");
@@ -1887,7 +1872,11 @@ function renderCallList() {
     root.appendChild(breakdownSection);
   }
 
-  for (const cardModel of model.cards) {
+  const cardsByDistributor = new Map(model.cards.map(card => [distributorNameKey(card.distributor), card]));
+  for (const distributor of distributorCatalog) {
+    const cardModel = cardsByDistributor.get(distributorNameKey(distributor)) || {
+      distributor, orderRows: [], excludedRows: [], advisoryRows: [], advisoryOrderCount: 0
+    };
     const card = document.createElement("section");
     card.className = "call-list-card";
 
@@ -2000,17 +1989,14 @@ function renderCallList() {
       ? `Distributor subtotal: ${formatCurrency(cardModel.distributorKnownTotal)}${cardModel.distributorUnknown > 0 ? ` | ${cardModel.distributorUnknown} item(s) with TBD price` : ""}${cardModel.advisoryOrderCount > 0 ? ` | includes ${cardModel.advisoryOrderCount} advisory order(s)` : ""}`
       : (cardModel.excludedRows.length > 0
         ? "No active order quantity required because all current order rows are excluded this week."
-        : "No immediate order quantity required (advisory only).");
+        : "");
 
     card.innerHTML = `
-      <h3>${escapeHtml(cardModel.distributor)}</h3>
+      ${buildDistributorHeadingMarkup(cardModel.distributor)}
       ${activeOrderMarkup}
-      <p class="call-total">${totalMessage}</p>
+      ${totalMessage ? `<p class="call-total">${totalMessage}</p>` : ""}
       ${excludedSectionMarkup}
       ${advisorySectionMarkup}
-      ${cardModel.excludedRows.length > 0 ? `<p class="call-note">Excluded rows will not be written into this week’s order log.</p>` : ""}
-      ${cardModel.advisoryOrderCount > 0 ? `<p class="call-note">Manually ordered advisory rows count as quantity 1 in totals and weekly logging.</p>` : ""}
-      ${cardModel.advisoryRows.length > 0 ? `<p class="call-note">Low-open advisories stay informational until you click "Decided to order".</p>` : ""}
     `;
 
     root.appendChild(card);
@@ -2048,6 +2034,7 @@ function renderInsights() {
   }
 
   const insights = buildInsightsModel();
+  const latestWeek = insights.recentHistory[0]?.weekKey;
 
   summaryRoot.innerHTML = `
     <div class="insights-kpis">
@@ -2064,6 +2051,7 @@ function renderInsights() {
         <strong>${formatNumber(insights.totals.totalUnitsOrdered)}</strong>
       </div>
     </div>
+    ${latestWeek ? `<p class="insights-latest-week">Last recorded week: ${escapeHtml(latestWeek)}</p>` : ""}
   `;
 
   if (insights.categoryBreakdown.length > 0) {
@@ -2091,7 +2079,7 @@ function renderInsights() {
       </div>
     `;
   } else {
-    totalsRoot.innerHTML = `<p class="insights-empty-state">No order data to break down yet. Categories will appear once orders are logged.</p>`;
+    totalsRoot.innerHTML = `<p class="insights-empty-state">No order data yet.</p>`;
   }
 
   historyRoot.innerHTML = insights.recentHistory.length > 0
@@ -2136,7 +2124,7 @@ function renderInsights() {
           </details>
         `;
       }).join("")
-    : `<p class="insights-empty-state">No weekly order logs yet. Monday 11:00 PM processing will populate this automatically.</p>`;
+    : `<p class="insights-empty-state">No weekly order logs yet.</p>`;
 
   const renderInsightsList = (entries, emptyText) => {
     if (entries.length === 0) {
@@ -2254,22 +2242,31 @@ function renderSettingsControls() {
   renderDistributorControlOptions();
 }
 
-function renderAll() {
-  if (typeof document === "undefined") {
-    return;
-  }
+function labelTables() {
+  document.querySelectorAll("table").forEach((table) => {
+    const labels = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+    table.querySelectorAll("tbody tr").forEach((row) => {
+      [...row.cells].forEach((cell, index) => { cell.dataset.label = labels[index] || ""; });
+    });
+  });
+}
 
+function renderVisibleView() {
+  if (activeViewId === "call-list-view") renderCallList();
+  else if (activeViewId === "insights-view") renderInsights();
+  else if (activeViewId === "inventory-view") { renderDashboard(); renderInventory(); }
+  labelTables();
+}
+
+function renderAll() {
+  if (typeof document === "undefined") return;
   renderSettingsControls();
-  renderDashboard();
-  renderInventory();
-  renderCallList();
-  renderInsights();
+  renderVisibleView();
 }
 
 function renderDependentViews() {
-  renderDashboard();
-  renderCallList();
-  renderInsights();
+  if (activeViewId === "inventory-view") renderDashboard();
+  else renderVisibleView();
 }
 
 function scheduleDependentRender() {
@@ -2317,11 +2314,11 @@ function updateInventoryInputValue(idx, field) {
 }
 
 function commitInventoryFieldEdit(idx, field, nextValue) {
-  if (!Number.isInteger(idx) || !field || !inventory[idx]) {
+  if (!Number.isInteger(idx) || !["openedCount", "openedEquiv", "inStorage", "par", "price"].includes(field) || !inventory[idx]) {
     return false;
   }
 
-  inventory[idx][field] = nextValue;
+  inventory[idx][field] = field === "price" && nextValue === null ? null : Math.max(0, toNumber(nextValue));
   saveInventory();
   updateInventoryInputValue(idx, field);
   updateInventoryRowDisplay(idx);
@@ -2413,9 +2410,10 @@ function handleAddDistributor(event) {
   closeParentMenu(event.currentTarget);
 }
 
-function handleRemoveDistributor(event) {
+async function handleRemoveDistributor(event) {
   event.preventDefault();
-  syncWeeklyCycle(new Date());
+  const originLocationId = activeLocationId;
+  const form = event.currentTarget;
 
   const removeSelect = document.getElementById("remove-distributor-select");
   const distributor = normalizeDistributorName(removeSelect?.value);
@@ -2425,14 +2423,13 @@ function handleRemoveDistributor(event) {
 
   const distributorKey = distributorNameKey(distributor);
   const itemsInDistributor = inventory.filter((row) => distributorNameKey(row.distributor) === distributorKey);
+  const confirmed = await confirmAction(
+    `Remove “${distributor}” and its ${itemsInDistributor.length} inventory item(s) at ${getLocationById(originLocationId).label}?`,
+    "Remove this distributor?"
+  );
+  if (!confirmed || originLocationId !== activeLocationId) return;
+  syncWeeklyCycle(new Date());
   if (itemsInDistributor.length > 0) {
-    const confirmed = confirmAction(
-      `Remove "${distributor}" and delete ${itemsInDistributor.length} item(s) in that distributor?`
-    );
-    if (!confirmed) {
-      return;
-    }
-
     const removedIds = new Set(itemsInDistributor.map((row) => row.id));
     inventory = inventory.filter((row) => distributorNameKey(row.distributor) !== distributorKey);
     weeklyState.excludedItemIds = weeklyState.excludedItemIds.filter((id) => !removedIds.has(id));
@@ -2449,7 +2446,7 @@ function handleRemoveDistributor(event) {
   );
   saveDistributorCatalog();
   renderAll();
-  closeParentMenu(event.currentTarget);
+  closeParentMenu(form);
 }
 
 function handleCategoryArrowClick(event) {
@@ -2518,34 +2515,33 @@ function handleAddItem(event) {
   renderAll();
 }
 
-function handleRemoveItem(event) {
-  syncWeeklyCycle(new Date());
-
-  const button = event.currentTarget;
-  const removeId = button.dataset.removeId;
-  if (!removeId) {
-    return;
-  }
-
-  const itemToRemove = inventory.find((row) => row.id === removeId);
-  if (!itemToRemove) {
-    return;
-  }
-
-  const confirmed = confirmAction(`Remove "${itemToRemove.item}" from ${itemToRemove.distributor}?`);
-  if (!confirmed) {
-    return;
-  }
-
-  const scrollPosition = getScrollPosition();
+function removeInventoryItem(removeId, locationId = activeLocationId) {
+  if (locationId !== activeLocationId || !inventory.some((row) => row.id === removeId)) return false;
   inventory = inventory.filter((row) => row.id !== removeId);
   weeklyState.excludedItemIds = normalizeExcludedItemIds(weeklyState.excludedItemIds);
   weeklyState.includedAdvisoryItemIds = normalizeIncludedAdvisoryItemIds(weeklyState.includedAdvisoryItemIds);
   weeklyState.orderQuantityOverrides = normalizeOrderQuantityOverrides(weeklyState.orderQuantityOverrides);
   saveInventory();
   saveWeeklyState();
-  renderAll();
-  restoreScrollPosition(scrollPosition);
+  return true;
+}
+
+async function handleRemoveItem(event) {
+  const removeId = event.currentTarget.dataset.removeId;
+  const locationId = activeLocationId;
+  const itemToRemove = inventory.find((row) => row.id === removeId);
+  if (!itemToRemove) return;
+  const confirmed = await confirmAction(
+    `Remove “${itemToRemove.item}” from ${itemToRemove.distributor} at ${getLocationById(locationId).label}? This removes its inventory row and this week's decisions. Past history stays until it expires.`,
+    "Remove this item?"
+  );
+  if (!confirmed || locationId !== activeLocationId) return;
+  syncWeeklyCycle(new Date());
+  const scrollPosition = getScrollPosition();
+  if (removeInventoryItem(removeId, locationId)) {
+    renderAll();
+    restoreScrollPosition(scrollPosition);
+  }
 }
 
 function adjustOrderQuantityForWeek(itemId, direction) {
@@ -2819,6 +2815,7 @@ function setDebugState(nextState = {}) {
 }
 
 const debugApi = {
+  storageKeys: LOCATION_STORAGE_KEYS,
   computeNeedToOrder,
   buildParFulfilledLowOpenNote,
   getMondayDateFor,
@@ -2830,6 +2827,8 @@ const debugApi = {
   buildDashboardModel,
   buildInsightsModel,
   adjustOrderQuantityForWeek,
+  importCsvText,
+  removeInventoryItem,
   setActiveLocation,
   isResetConfirmationAccepted,
   syncWeeklyCycle,
@@ -2845,6 +2844,12 @@ function initializeApp() {
   syncWeeklyCycle(new Date());
   applyModernUiSkin();
 
+  document.getElementById("action-confirm-cancel").addEventListener("click", () => finishConfirmation(false));
+  document.getElementById("action-confirm-dialog").addEventListener("cancel", () => finishConfirmation(false));
+  document.getElementById("action-confirm-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    finishConfirmation(true);
+  });
   document.getElementById("add-item-form").addEventListener("submit", handleAddItem);
   document.getElementById("add-distributor-form").addEventListener("submit", handleAddDistributor);
   document.getElementById("remove-distributor-form").addEventListener("submit", handleRemoveDistributor);
@@ -2872,6 +2877,7 @@ function initializeApp() {
 
   setActiveView(activeViewId);
   renderAll();
+  if (persistenceUnavailable) showStorageWarning();
 
   if (!weeklySyncIntervalId) {
     weeklySyncIntervalId = setInterval(runWeeklySyncTicker, WEEKLY_SYNC_INTERVAL_MS);

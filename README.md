@@ -1,35 +1,36 @@
 # Bar Stock App
 
-Single-user bar inventory and reorder tool for macOS and the browser.
+Local bar inventory and reorder tool for macOS and the browser.
 
 Created by Paul Kelsey.
 
-## What It Does
+## Features
 
-- Tracks stock, par, and price by distributor.
-- Builds a weekly call list for items that need reorder attention.
-- Keeps local order history and simple insights in browser-side storage.
-- Supports CSV import for bulk inventory updates.
-- Includes a native macOS wrapper around the bundled web app.
+- Track inventory, par levels, and order prices for two locations.
+- Review reorder suggestions, adjust quantities, and manage low-open advisories.
+- See up to three calendar months of local order history and trends.
+- Import inventory from CSV and open the in-app Read Me for help.
 
-## Run In A Browser
+The public edition starts with sample inventory. Supplier Info panels contain no contact details. Inventory edits and order history stay in local storage on your device.
 
-Open `web/index.html` in a browser.
+## Run in a browser
 
-## Build The macOS App
+Open `web/index.html` in a browser. See [the web app guide](web/README.md) for the ordering workflow and CSV format.
 
-```bash
+## Run on macOS
+
+Download the macOS ZIP from [GitHub Releases](https://github.com/paulrobertkelsey-maker/bar-stock/releases), extract it, and open Bar Stock App.
+
+To build a universal app locally with Xcode selected as the developer directory, run:
+
+```sh
 ./macos/build.sh
 ```
 
-The build script compiles the Swift wrapper and installs `Bar Stock App.app` to `/Applications` and the current user's Desktop.
+The build is saved to `macos/build/Bar Stock App.app`.
 
 ## Test
 
-```bash
+```sh
 node --test web/script.test.js
 ```
-
-## Data Storage
-
-The app stores inventory and order history locally in browser storage on the device where it runs. It does not include a backend, login system, API keys, or cloud sync.
